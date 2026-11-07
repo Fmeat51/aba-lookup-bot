@@ -43,7 +43,7 @@ class Ranks(commands.Cog):
     def _denied() -> discord.Embed:
         return build_embed(
             title="access denied",
-            description="only bot owners can do that.",
+            description="fuck you",
             color=config.COLOR_ERROR,
         )
 
@@ -150,6 +150,12 @@ class Ranks(commands.Cog):
         integration_types=_INSTALLS,
     )
     async def getranks(self, ctx: discord.ApplicationContext) -> None:
+        # explicit check: even with the global whitelist turned off, only real
+        # owners/admins may see the rank list
+        if not (store.is_owner(ctx.user.id) or store.is_admin(ctx.user.id)):
+            await ctx.respond(embed=self._denied())
+            return
+
         def lines_for(ids: set[int]) -> str:
             if not ids:
                 return "• *(empty)*"

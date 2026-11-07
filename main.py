@@ -109,7 +109,7 @@ async def on_application_command_error(
     elif isinstance(error, commands.NotOwner):
         embed = build_embed(
             title="access denied",
-            description="you're not on the whitelist.",
+            description="fuck you",
             color=config.COLOR_ERROR,
         )
     elif isinstance(error, commands.MissingPermissions):

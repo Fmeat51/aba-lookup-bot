@@ -53,6 +53,7 @@ can use it.
 
 > `OWNER_IDS` in `.env` always have access and can manage admins. Admins can
 > use commands; when the whitelist is on, everyone else is denied.
+> `/get-ranks` stays owner/admin-only even when the whitelist is turned off.
 
 Admins and the whitelist switch are persisted in `data/ranks.json`
 (gitignored). Delete that file to re-seed admins from `.env` on the next
