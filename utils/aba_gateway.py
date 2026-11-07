@@ -15,6 +15,7 @@ client → bot : {"action": "result", "id": 123, "status": "ok|timeout|error",
                 "data": {...}?, "error": "..."?}
                 (large results are split client-side into result_start /
                  result_chunk* / result_end and reassembled here)
+bot → client : {"action": "cancel", "id": 123}                (bot timed out)
 bot → client : {"action": "ping"}   /   client → bot : {"action": "pong"}
 """
 
@@ -49,7 +50,8 @@ class AbaGateway:
 
         self._runner: web.AppRunner | None = None
         self._client: web.WebSocketResponse | None = None
-        self._pending: dict[int, asyncio.Future] = {}
+        # req_id -> (future, client that received the request)
+        self._pending: dict[int, tuple[asyncio.Future, web.WebSocketResponse]] = {}
         self._buffers: dict[int, dict] = {}   # chunked-result reassembly
         self._next_id = 0
         self._last_recv = 0.0
@@ -79,7 +81,7 @@ class AbaGateway:
         if self._runner:
             await self._runner.cleanup()
             self._runner = None
-        for fut in self._pending.values():
+        for fut, _ in self._pending.values():
             if not fut.done():
                 fut.set_result({"status": "error", "error": "gateway shutting down"})
         self._pending.clear()
@@ -102,18 +104,26 @@ class AbaGateway:
 
         Raises GatewayOffline when no client is connected.
         """
-        if not self.connected:
+        ws = self._client
+        if ws is None or ws.closed:
             raise GatewayOffline("no roblox client connected")
 
         self._next_id += 1
         req_id = self._next_id
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
-        self._pending[req_id] = fut
+        self._pending[req_id] = (fut, ws)
 
         try:
-            await self._send({"action": "lookup", "id": req_id, "user": user})
+            logger.info("aba gateway: sending lookup %s (%r)", req_id, user)
+            await ws.send_str(json.dumps({"action": "lookup", "id": req_id, "user": user}))
             return await asyncio.wait_for(fut, timeout=timeout)
         except asyncio.TimeoutError:
+            logger.warning("aba gateway: client did not answer lookup %s within %ss", req_id, timeout)
+            # tell the client to drop the job if it is still queued
+            try:
+                await self._send({"action": "cancel", "id": req_id})
+            except Exception:
+                pass
             return {"status": "timeout", "error": "client did not respond in time"}
         finally:
             self._pending.pop(req_id, None)
@@ -150,6 +160,13 @@ class AbaGateway:
         finally:
             if self._client is ws:
                 self._client = None
+            # don't leave the bot waiting on requests this client never answered
+            for req_id, (fut, owner) in list(self._pending.items()):
+                if owner is ws:
+                    self._pending.pop(req_id, None)
+                    if not fut.done():
+                        fut.set_result({"status": "error",
+                                        "error": "roblox client disconnected during lookup"})
             self._buffers.clear()
             logger.info("aba gateway: roblox client disconnected (lived %.1fs)",
                         time.monotonic() - connected_at)
@@ -172,6 +189,8 @@ class AbaGateway:
             if self.token and payload.get("token", "") != self.token:
                 logger.warning("aba gateway: rejecting client with bad token")
                 await self._close_client()
+            else:
+                logger.info("aba gateway: client hello accepted")
             return
 
         # ── chunked results (large payloads are split by the client) ────────
@@ -220,8 +239,14 @@ class AbaGateway:
                 req_id = int(payload.get("id"))
             except (TypeError, ValueError):
                 return
-            logger.info("aba gateway: result for request %s (status=%s)",
-                        req_id, payload.get("status"))
+            entry = self._pending.get(req_id)
+            fut = entry[0] if entry is not None else None
+            if fut is None or fut.done():
+                logger.info("aba gateway: late result for request %s ignored (status=%s)",
+                            req_id, payload.get("status"))
+            else:
+                logger.info("aba gateway: result for request %s (status=%s)",
+                            req_id, payload.get("status"))
             self._resolve(req_id, payload)
             return
 
@@ -230,9 +255,11 @@ class AbaGateway:
         # liveness is tracked via _last_recv
 
     def _resolve(self, req_id: int, payload: dict) -> None:
-        fut = self._pending.pop(req_id, None)
-        if fut is not None and not fut.done():
-            fut.set_result(payload)
+        entry = self._pending.pop(req_id, None)
+        if entry is not None:
+            fut, _ = entry
+            if not fut.done():
+                fut.set_result(payload)
 
     async def _close_client(self) -> None:
         ws = self._client

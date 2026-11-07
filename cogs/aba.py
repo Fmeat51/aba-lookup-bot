@@ -71,7 +71,7 @@ def _load_skins_catalog() -> dict[str, list]:
 
 _SKINS_CATALOG = _load_skins_catalog()
 
-_LOOKUP_TIMEOUT = 15     # seconds to wait for the roblox client
+_LOOKUP_TIMEOUT = 75     # seconds to wait for the roblox client (client gives up at 60s)
 _LINES_PER_PAGE = 8      # match log lines per page
 _MAX_PAGE_CHARS = 3500
 
@@ -1010,7 +1010,9 @@ class Aba(commands.Cog):
                 return
 
             try:
-                resp = await gateway.request(user, timeout=_LOOKUP_TIMEOUT)
+                # send the canonical username, not the raw input: the in-game
+                # lookup matches on name/user id and is case-sensitive
+                resp = await gateway.request(target_name, timeout=_LOOKUP_TIMEOUT)
             except GatewayOffline:
                 await ctx.followup.send(embed=build_embed(
                     title="gateway offline",

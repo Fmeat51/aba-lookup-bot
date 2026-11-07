@@ -49,11 +49,20 @@ local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
 local InputEvent = ReplicatedStorage:WaitForChild("Input")
 
---// game lookup (unchanged) ─────────────────────────────────────────────────
-local function Lookup(Name: string): {} | "Timeout" | nil
-    if not Name then return end
+--// game lookup ─────────────────────────────────────────────────────────────
+-- how long to wait for the game to answer a search. keep this below the bot's
+-- timeout (75s in cogs/aba.py) so the client always answers first.
+local LOOKUP_TIMEOUT = 60
 
-    local Username = tonumber(Name) or Players:GetUserIdFromNameAsync(Name)
+local function Lookup(Name: string): {} | "Timeout" | nil
+    if not Name or Name == "" then return end
+
+    -- resolve once and compare against the user id: matching on the name alone
+    -- breaks when the casing differs or the bot sends a numeric id
+    local UserId = tonumber(Name) or Players:GetUserIdFromNameAsync(Name)
+    local Username = Players:GetNameFromUserIdAsync(UserId)
+    print(("[aba-lookup] lookup %q -> %s (%d)"):format(Name, Username, UserId))
+
     local Result = Instance.new("BindableEvent")
 
     local FinalData = nil
@@ -78,32 +87,67 @@ local function Lookup(Name: string): {} | "Timeout" | nil
         Result:Fire()
     end
 
-    UIConnection = PlayerGui.ChildAdded:Connect(function(Child)
+    local function AttachHistory(Child)
         if Child.Name ~= "HistoryShow" then return end
+        print("[aba-lookup] HistoryShow found")
 
-        print("HistoryShow")
+        local Script = Child:FindFirstChild("LocalHistory")
+        if Script and Script:IsA("LocalScript") then
+            Script.Enabled = false
+        end
 
-        local Script = Child:WaitForChild("LocalHistory")
-        Script.Enabled = false
+        local GetInfoEvent = Child:FindFirstChild("GetInfo")
+        if not GetInfoEvent then
+            GetInfoEvent = Child:WaitForChild("GetInfo", 5)
+        end
+        if not GetInfoEvent then
+            warn("[aba-lookup] HistoryShow has no GetInfo event")
+            return
+        end
 
-        local GetInfoEvent = Child:WaitForChild("GetInfo")
-
-        print("GetInfo")
-
+        print("[aba-lookup] hooked GetInfo")
+        if GetInfoConnection then
+            GetInfoConnection:Disconnect()
+        end
         GetInfoConnection = GetInfoEvent.OnClientEvent:Connect(function(InfoPlayer, Data)
-            print("Received:", InfoPlayer.Name, Username)
+            -- normally a Player instance, but tolerate an id/name being sent
+            local GotId = nil
+            local GotName = nil
+            if typeof(InfoPlayer) == "Instance" then
+                GotId = InfoPlayer:IsA("Player") and InfoPlayer.UserId or nil
+                GotName = InfoPlayer.Name
+            elseif type(InfoPlayer) == "number" then
+                GotId = InfoPlayer
+            else
+                GotName = tostring(InfoPlayer)
+            end
 
-            if InfoPlayer.Name ~= Name and InfoPlayer.UserId ~= Username then return end
+            print(("[aba-lookup] GetInfo: name=%s id=%s (want %s/%d)")
+                :format(tostring(GotName), tostring(GotId), Username, UserId))
 
+            if GotId ~= UserId and GotName ~= Username then
+                return
+            end
+
+            print("[aba-lookup] match, finishing")
             Finish(Data)
         end)
-    end)
+    end
 
-    InputEvent:FireServer("SearchForUser", Name)
+    UIConnection = PlayerGui.ChildAdded:Connect(AttachHistory)
+    -- the history ui may already exist from an earlier search; ChildAdded
+    -- would never fire for it, which used to cause endless timeouts
+    local Existing = PlayerGui:FindFirstChild("HistoryShow")
+    if Existing then
+        AttachHistory(Existing)
+    end
 
-    task.delay(60, function()
+    print("[aba-lookup] firing SearchForUser " .. Username)
+    InputEvent:FireServer("SearchForUser", Username)
+
+    task.delay(LOOKUP_TIMEOUT, function()
         if not Finished then
-            warn("Timed out")
+            warn("[aba-lookup] timed out waiting for GetInfo")
             Finish("Timeout")
         end
     end)
@@ -117,6 +161,7 @@ end
 --// websocket bridge ────────────────────────────────────────────────────────
 local Socket = nil
 local Queue = {}
+local Cancelled = {}
 
 local function SendRaw(Json)
     local Sock = Socket
@@ -212,7 +257,21 @@ local function OnMessage(Message)
     end
 
     if Decoded.action == "lookup" and type(Decoded.id) == "number" and type(Decoded.user) == "string" then
+        print(("[aba-lookup] job %d queued: %s"):format(Decoded.id, Decoded.user))
         table.insert(Queue, { Id = Decoded.id, User = Decoded.user })
+        return
+    end
+
+    -- the bot gave up waiting; drop the job if it hasn't started yet and
+    -- suppress the result if it is already running
+    if Decoded.action == "cancel" and type(Decoded.id) == "number" then
+        for Index = #Queue, 1, -1 do
+            if Queue[Index].Id == Decoded.id then
+                table.remove(Queue, Index)
+            end
+        end
+        Cancelled[Decoded.id] = true
+        print(("[aba-lookup] job %d cancelled"):format(Decoded.id))
     end
 end
 
@@ -224,7 +283,9 @@ task.spawn(function()
             table.remove(Queue, 1)
 
             local Ok, Result = pcall(Lookup, Job.User)
-            if not Ok then
+            if Cancelled[Job.Id] then
+                print(("[aba-lookup] job %d finished after being cancelled"):format(Job.Id))
+            elseif not Ok then
                 SendResult(Job.Id, "error", nil, tostring(Result))
             elseif Result == "Timeout" then
                 SendResult(Job.Id, "timeout", nil, nil)
@@ -233,6 +294,7 @@ task.spawn(function()
             else
                 SendResult(Job.Id, "ok", Result, nil)
             end
+            Cancelled[Job.Id] = nil
         end
         task.wait(0.1)
     end
@@ -276,6 +338,9 @@ task.spawn(function()
                     "[aba-lookup] disconnected after %.1fs",
                     os.clock() - ConnectedAt
                 ))
+                -- jobs from the old connection can no longer be answered
+                Queue = {}
+                Cancelled = {}
             end)
 
             Send({ action = "hello", token = WS_TOKEN })

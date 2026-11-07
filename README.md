@@ -82,6 +82,10 @@ Notes:
 - Only one Roblox client can be connected at a time; a new connection
   displaces the old one.
 - Large results are chunked and reassembled by the bot automatically.
+- The script gives up after 60s; the bot waits 75s. If a lookup times out,
+  watch the executor console — the script prints `[aba-lookup] ...` lines for
+  every stage (`job queued` → `HistoryShow found` → `hooked GetInfo` →
+  `GetInfo` → `sending result`). The last line tells you where it stopped.
 
 ## Project layout
 
