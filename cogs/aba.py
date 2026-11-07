@@ -93,8 +93,9 @@ _TYPE_DISPLAY = {choice.value: choice.name for choice in _LOOKUP_TYPES}
 #  lookup cache — reuse recent results instead of re-asking the roblox client
 # ──────────────────────────────────────────────────────────────────────────────
 
-_CACHE_TTL = 300      # seconds a lookup result stays fresh
-_CACHE_MAX = 32       # max entries before the oldest is evicted
+_CACHE_TTL = 90       # seconds a lookup result stays fresh
+# in-memory only: wiped when the bot process stops. a fresh search clears it,
+# so at most the most recent lookup is kept.
 _LOOKUP_CACHE: dict[str, tuple[float, dict]] = {}
 
 
@@ -112,9 +113,8 @@ def _cache_get(key: str) -> tuple[float, dict] | None:
 
 
 def _cache_put(key: str, data: dict) -> None:
-    if len(_LOOKUP_CACHE) >= _CACHE_MAX:
-        oldest = min(_LOOKUP_CACHE, key=lambda k: _LOOKUP_CACHE[k][0])
-        _LOOKUP_CACHE.pop(oldest, None)
+    # a fresh search replaces the old cache instead of accumulating entries
+    _LOOKUP_CACHE.clear()
     _LOOKUP_CACHE[key] = (time.monotonic(), data)
 
 
@@ -1036,6 +1036,8 @@ class Aba(commands.Cog):
                 ))
                 return
 
+            # a new search invalidates the previous cached lookup
+            _LOOKUP_CACHE.clear()
             try:
                 # send the canonical username, not the raw input: the in-game
                 # lookup matches on name/user id and is case-sensitive

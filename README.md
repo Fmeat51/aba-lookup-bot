@@ -82,6 +82,8 @@ Notes:
   executor), expose port 8765 through a tunnel and use that `wss://` URL.
 - Only one Roblox client can be connected at a time; a new connection
   displaces the old one.
+- Lookup results are cached in memory for 90 seconds. A fresh search clears the
+  previous cache; the cache is wiped when the bot restarts.
 - Large results are chunked and reassembled by the bot automatically.
 - The script gives up after 60s; the bot waits 75s. If a lookup times out,
   watch the executor console — the script prints `[aba-lookup] ...` lines for
