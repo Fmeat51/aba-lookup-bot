@@ -46,7 +46,7 @@ can use it.
 
 | Command | Who | Description |
 | --- | --- | --- |
-| `/aba-lookup user:<name or id> [type:<view>]` | admin / owner | Look up a player. Views: `general`, `transactions`, `purchases`, `match_logs`, `characters`, `skins`, `elo`, `quests`, `other`. |
+| `/aba-lookup user:<name or id> [type:<view>] [buttons:<true\|false>]` | admin / owner | Look up a player. Views: `general`, `transactions`, `purchases`, `match_logs`, `characters`, `skins`, `elo`, `quests`, `other`. `buttons` shows the view-switch buttons (default `false`). |
 | `/rank action:<add\|remove> user:@user` | owner | Grant or revoke admin access. |
 | `/whitelist state:<on\|off>` | owner | Turn the whitelist check on or off. |
 | `/get-ranks` | admin / owner | Show owners, admins and the whitelist state. |

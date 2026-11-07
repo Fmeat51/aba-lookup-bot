@@ -810,7 +810,8 @@ class AbaView(discord.ui.View):
     """
 
     def __init__(self, *, lookup_type: str, target_name: str, target_id: int | None,
-                 roblox: dict | None, avatar: str, data: dict, note: str, user_id: int):
+                 roblox: dict | None, avatar: str, data: dict, note: str, user_id: int,
+                 show_type_buttons: bool = False):
         super().__init__(timeout=180)
         self.lookup_type = lookup_type
         self.target_name = target_name
@@ -820,6 +821,7 @@ class AbaView(discord.ui.View):
         self.data = data
         self.note = note
         self.user_id = user_id
+        self.show_type_buttons = show_type_buttons
 
         if lookup_type == "general":
             self.pages = [""]
@@ -831,7 +833,23 @@ class AbaView(discord.ui.View):
             )
             self.title = f"{self.title} — {target_name}"
         self.index = 0
+        self._apply_button_visibility()
         self._refresh_buttons()
+
+    def _apply_button_visibility(self) -> None:
+        """Hide the type switcher unless requested; keep paging when needed."""
+        has_pages = self.lookup_type != "general" and len(self.pages) > 1
+        type_labels = set(_TYPE_DISPLAY.values())
+
+        for child in list(self.children):
+            if not isinstance(child, discord.ui.Button):
+                continue
+            if child.label in type_labels:
+                if not self.show_type_buttons:
+                    self.remove_item(child)
+            elif child.label in ("prev", "next") and not has_pages and not self.show_type_buttons:
+                # a single-page embed with no switcher needs no buttons at all
+                self.remove_item(child)
 
     def _refresh_buttons(self) -> None:
         has_pages = self.lookup_type != "general" and len(self.pages) > 1
@@ -884,6 +902,7 @@ class AbaView(discord.ui.View):
             data=self.data,
             note=self.note,
             user_id=self.user_id,
+            show_type_buttons=self.show_type_buttons,
         )
         await interaction.response.edit_message(embed=new_view.build_embed(), view=new_view)
 
@@ -979,8 +998,16 @@ class Aba(commands.Cog):
         default="general",
         choices=_LOOKUP_TYPES,
     )
+    @discord.option(
+        "buttons",
+        bool,
+        description="show buttons to switch between views.",
+        required=False,
+        default=False,
+    )
     @commands.cooldown(1, config.COOLDOWN_API, commands.BucketType.user)
-    async def aba_lookup(self, ctx: discord.ApplicationContext, user: str, type: str = "general") -> None:
+    async def aba_lookup(self, ctx: discord.ApplicationContext, user: str,
+                         type: str = "general", buttons: bool = False) -> None:
         await ctx.defer()
 
         gateway = get_gateway()
@@ -1074,8 +1101,10 @@ class Aba(commands.Cog):
             data=data,
             note=note,
             user_id=ctx.user.id,
+            show_type_buttons=buttons,
         )
-        await ctx.followup.send(embed=view.build_embed(), view=view)
+        # an empty view would serialize to no components; omit it entirely
+        await ctx.followup.send(embed=view.build_embed(), view=view if view.children else None)
 
     # start the gateway once the bot is ready (idempotent, survives reloads
     # via the module-level singleton in utils.aba_gateway)
