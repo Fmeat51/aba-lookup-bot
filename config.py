@@ -51,7 +51,6 @@ DEBUG_GUILDS = _ids("DEBUG_GUILDS") or None  # None -> global commands
 
 # Seeds for data/ranks.json — only used the first time that file is created.
 ADMIN_IDS = _ids("ADMIN_IDS")
-WHITELISTED_IDS = _ids("WHITELISTED_IDS")
 WHITELIST_ENABLED = _bool("WHITELIST_ENABLED", True)
 
 # ──────────────────────────────────────────────

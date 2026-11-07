@@ -5,12 +5,10 @@ Owner-only whitelist management.
 
 Commands
 ────────
-/rank        — add or remove an admin / whitelisted user
-/whitelist   — turn the global whitelist check on or off
-/get-ranks   — show everyone in the bot hierarchy
+/rank        — add or remove an admin (owner only)
+/whitelist   — turn the global whitelist check on or off (owner only)
+/get-ranks   — show owners, admins and the whitelist state (admin or owner)
 """
-
-from __future__ import annotations
 
 import discord
 from discord import option
@@ -52,25 +50,21 @@ class Ranks(commands.Cog):
     # ── /rank ───────────────────────────────────────────────────────────────
     @discord.slash_command(
         name="rank",
-        description="manage user ranks (owner only).",
+        description="add or remove an admin (owner only).",
         dm_permission=True,
         contexts=_DM_CONTEXTS,
         integration_types=_INSTALLS,
     )
     @option(
         "action",
+        str,
         description="action to perform.",
         required=True,
         choices=["add", "remove"],
     )
     @option(
-        "rank",
-        description="rank to manage.",
-        required=True,
-        choices=["admin", "whitelisted"],
-    )
-    @option(
         "user",
+        discord.User,
         description="the user to manage.",
         required=True,
     )
@@ -78,7 +72,6 @@ class Ranks(commands.Cog):
         self,
         ctx: discord.ApplicationContext,
         action: str,
-        rank: str,
         user: discord.User,
     ) -> None:
         if not store.is_owner(ctx.user.id):
@@ -86,30 +79,30 @@ class Ranks(commands.Cog):
             return
 
         if action == "add":
-            changed = store.add(rank, user.id)
+            changed = store.add_admin(user.id)
             if not changed:
                 await ctx.respond(embed=build_embed(
-                    title="already has rank",
-                    description=f"{user.mention} is already `{rank}`.",
+                    title="already an admin",
+                    description=f"{user.mention} is already an admin.",
                     color=config.COLOR_INFO,
                 ))
                 return
         else:
-            changed = store.remove(rank, user.id)
+            changed = store.remove_admin(user.id)
             if not changed:
                 await ctx.respond(embed=build_embed(
-                    title="does not have rank",
-                    description=f"{user.mention} is not `{rank}`.",
+                    title="not an admin",
+                    description=f"{user.mention} is not an admin.",
                     color=config.COLOR_ERROR,
                 ))
                 return
 
-        verb = "added to" if action == "add" else "removed from"
+        verb = "added as" if action == "add" else "removed as"
         color = config.COLOR_INFO if action == "add" else config.COLOR_ERROR
-        logger.info("rank %s %s: %s (id=%s) by %s", rank, action, user, user.id, ctx.user)
+        logger.info("admin %s: %s (id=%s) by %s", action, user, user.id, ctx.user)
         await ctx.respond(embed=build_embed(
             title="rank updated",
-            description=f"{user.mention} has been **{verb}** `{rank}`.",
+            description=f"{user.mention} has been **{verb}** an admin.",
             color=color,
         ))
 
@@ -123,6 +116,7 @@ class Ranks(commands.Cog):
     )
     @option(
         "state",
+        str,
         description="whether the whitelist should be on or off.",
         required=True,
         choices=["on", "off"],
@@ -150,7 +144,7 @@ class Ranks(commands.Cog):
     # ── /get-ranks ──────────────────────────────────────────────────────────
     @discord.slash_command(
         name="get-ranks",
-        description="show all users in the bot hierarchy (owners, admins, whitelisted).",
+        description="show owners, admins and the whitelist state.",
         dm_permission=True,
         contexts=_DM_CONTEXTS,
         integration_types=_INSTALLS,
@@ -175,7 +169,6 @@ class Ranks(commands.Cog):
             fields=[
                 (f"owners ({len(store.owners)})", lines_for(store.owners), False),
                 (f"admins ({len(store.admins)})", lines_for(store.admins), False),
-                (f"whitelisted ({len(store.whitelisted)})", lines_for(store.whitelisted), False),
             ],
             color=config.COLOR_INFO,
         ))

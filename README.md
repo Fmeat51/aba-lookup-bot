@@ -30,7 +30,6 @@ can use it.
    | `OWNER_IDS` | yes | Comma-separated user IDs with permanent full access. |
    | `DEBUG_GUILDS` | no | Guild ID(s) for instant command sync while testing. Blank = global. |
    | `ADMIN_IDS` | no | Seed admin IDs (first run only). |
-   | `WHITELISTED_IDS` | no | Seed whitelisted IDs (first run only). |
    | `WHITELIST_ENABLED` | no | `true`/`false`, default `true`. |
    | `ABA_WS_HOST` | no | Gateway bind address, default `0.0.0.0`. |
    | `ABA_WS_PORT` | no | Gateway port, default `8765`. |
@@ -47,16 +46,17 @@ can use it.
 
 | Command | Who | Description |
 | --- | --- | --- |
-| `/aba-lookup user:<name or id> [type:<view>]` | whitelisted | Look up a player. Views: `general`, `transactions`, `purchases`, `match_logs`, `characters`, `skins`, `elo`, `quests`, `other`. |
-| `/rank action:<add\|remove> rank:<admin\|whitelisted> user:@user` | owner | Grant or revoke a rank. |
+| `/aba-lookup user:<name or id> [type:<view>]` | admin / owner | Look up a player. Views: `general`, `transactions`, `purchases`, `match_logs`, `characters`, `skins`, `elo`, `quests`, `other`. |
+| `/rank action:<add\|remove> user:@user` | owner | Grant or revoke admin access. |
 | `/whitelist state:<on\|off>` | owner | Turn the whitelist check on or off. |
-| `/get-ranks` | whitelisted | Show owners, admins and whitelisted users. |
+| `/get-ranks` | admin / owner | Show owners, admins and the whitelist state. |
 
-> `OWNER_IDS` in `.env` is always treated as owner and cannot be removed with
-> `/rank`, so you can never lock yourself out.
+> `OWNER_IDS` in `.env` always have access and can manage admins. Admins can
+> use commands; when the whitelist is on, everyone else is denied.
 
-Ranks are persisted in `data/ranks.json` (gitignored). Delete that file to
-re-seed admins/whitelisted users from `.env` on the next start.
+Admins and the whitelist switch are persisted in `data/ranks.json`
+(gitignored). Delete that file to re-seed admins from `.env` on the next
+start.
 
 ## Roblox gateway
 
