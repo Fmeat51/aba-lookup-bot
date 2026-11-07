@@ -1,0 +1,22 @@
+# secrets
+.env
+
+# runtime data
+data/
+bot.log
+
+# python
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+env/
+.eggs/
+*.egg-info/
+
+# editors / os
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
