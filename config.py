@@ -60,11 +60,29 @@ ABA_WS_HOST = os.getenv("ABA_WS_HOST", "0.0.0.0").strip() or "0.0.0.0"
 ABA_WS_PORT = _int("ABA_WS_PORT", 8765)
 ABA_WS_TOKEN = os.getenv("ABA_WS_TOKEN", "").strip()
 
+# Separate from the lookup gateway so both Roblox scripts can stay connected.
+SCAN_WS_HOST = os.getenv("SCAN_WS_HOST", "127.0.0.1").strip() or "127.0.0.1"
+SCAN_WS_PORT = _int("SCAN_WS_PORT", 8766)
+SCAN_WS_TOKEN = os.getenv("SCAN_WS_TOKEN", "").strip()
+SCAN_INTERVAL = max(1, _int("SCAN_INTERVAL", 8))
+# DM again while the player is still in a lobby, even if nothing changed.
+SCAN_REALERT = max(1, _int("SCAN_REALERT", 8))
+
+# ──────────────────────────────────────────────
+#  AI (Gemini) — used by /ask
+# ──────────────────────────────────────────────
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = (
+    os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite-preview").strip()
+    or "gemini-3.1-flash-lite-preview"
+)
+
 # ──────────────────────────────────────────────
 #  Runtime files
 # ──────────────────────────────────────────────
 DATA_DIR = BASE_DIR / "data"
 RANKS_FILE = DATA_DIR / "ranks.json"
+SCANS_FILE = DATA_DIR / "scans.json"
 SKINS_FILE = BASE_DIR / "utils" / "aba-skins.json"
 
 # ──────────────────────────────────────────────

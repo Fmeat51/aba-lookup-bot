@@ -16,7 +16,7 @@ from discord.ext import commands
 
 import config
 from utils import logger as log
-from utils.helpers import build_embed
+from utils.helpers import NO_DESCRIPTION, build_embed
 from utils.ranks import store
 
 logger = log.get("aba_bot.ranks")
@@ -50,7 +50,7 @@ class Ranks(commands.Cog):
     # ── /rank ───────────────────────────────────────────────────────────────
     @discord.slash_command(
         name="rank",
-        description="add or remove an admin (owner only).",
+        description=NO_DESCRIPTION,
         dm_permission=True,
         contexts=_DM_CONTEXTS,
         integration_types=_INSTALLS,
@@ -109,7 +109,7 @@ class Ranks(commands.Cog):
     # ── /whitelist ──────────────────────────────────────────────────────────
     @discord.slash_command(
         name="whitelist",
-        description="toggle the global whitelist requirement (owner only).",
+        description=NO_DESCRIPTION,
         dm_permission=True,
         contexts=_DM_CONTEXTS,
         integration_types=_INSTALLS,
@@ -144,7 +144,7 @@ class Ranks(commands.Cog):
     # ── /get-ranks ──────────────────────────────────────────────────────────
     @discord.slash_command(
         name="get-ranks",
-        description="show owners, admins and the whitelist state.",
+        description=NO_DESCRIPTION,
         dm_permission=True,
         contexts=_DM_CONTEXTS,
         integration_types=_INSTALLS,

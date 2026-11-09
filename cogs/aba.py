@@ -5,6 +5,7 @@ Commands
 ────────
 /aba-lookup — look up an aba player's data through the websocket gateway
               fed by utils/aba-lookup.luau (run it in your roblox client).
+/aba-export — download that same data as raw json, all of it or one section.
 
 Types
 ─────
@@ -24,7 +25,9 @@ from __future__ import annotations
 
 import asyncio
 import calendar
+import io
 import json
+import logging
 import re
 import time
 from datetime import datetime, timezone
@@ -38,7 +41,7 @@ from discord.ext import commands
 import config
 from utils import logger as log
 from utils.aba_gateway import GatewayOffline, get_gateway
-from utils.helpers import build_embed, safe_http_get
+from utils.helpers import NO_DESCRIPTION, build_embed, safe_http_get
 log.setup()
 logger = log.get("discord_app.aba")
 
@@ -146,6 +149,18 @@ def _num(value: Any) -> float:
         return 0.0
 
 
+# the game occasionally answers with a tiny payload full of empty defaults
+# instead of real stats. prestige and matchmaking level have non-zero defaults,
+# so only level / exp / gold can prove an actual profile was returned.
+def _is_blank_lookup(data: dict) -> bool:
+    """True when the client sent a payload with no real profile in it."""
+    return (
+        _num(data.get("Level")) <= 0
+        and _num(data.get("EXP")) <= 0
+        and _num(data.get("Gold")) <= 0
+    )
+
+
 def _fmt_int(value: Any) -> str:
     try:
         return f"{int(value):,}"
@@ -251,8 +266,8 @@ async def _fetch_avatar(user_id: int | None) -> str:
 # ──────────────────────────────────────────────────────────────────────────────
 
 
-def _embed_general(data: dict, roblox: dict | None, target_name: str, avatar: str,
-                   footer_note: str = "") -> discord.Embed:
+def _embed_general(data: dict, roblox: dict | None, target_name: str,
+                   avatar: str) -> discord.Embed:
     last_played = "—"
     daily_log = _maybe_json(data.get("DailyLog"))
     if isinstance(daily_log, dict) and daily_log:
@@ -298,7 +313,6 @@ def _embed_general(data: dict, roblox: dict | None, target_name: str, avatar: st
             ("gold", _fmt_int(data.get("Gold")), True),
             ("exp", _fmt_int(data.get("EXP")), True),
             ("character", str(data.get("Char") or "—"), True),
-            ("days played (inaccurate)", _fmt_int(data.get("DaysPlayed")), True),
             ("halloween candy", _fmt_int(data.get("Candy")), True),
             ("last played", last_played, False),
             ("afk world time", _fmt_duration(data.get("AfkWorldTime")), True),
@@ -306,7 +320,6 @@ def _embed_general(data: dict, roblox: dict | None, target_name: str, avatar: st
             ("daily bonus", _fmt_int(data.get("DailyBonus")), True),
             ("emotes", emote_str, False),
         ],
-        footer=footer_note,
     )
 
 
@@ -339,7 +352,7 @@ def _view_transactions(data: dict) -> tuple[str, list[str], str]:
         return "aba transactions", ["no transaction data recorded."], ""
 
     lines = _timestamped_lines(transactions)
-    footer = f"{len(transactions)} entries • newest first"
+    footer = ""
     return "aba transactions", _chunk_pages(lines, 15), footer
 
 
@@ -349,7 +362,7 @@ def _view_purchases(data: dict) -> tuple[str, list[str], str]:
         return "aba purchases", ["no purchase data recorded."], ""
 
     lines = _timestamped_lines(purchases, prettify=_pretty_purchase)
-    footer = f"{len(purchases)} entries • newest first"
+    footer = ""
     return "aba purchases", _chunk_pages(lines, 15), footer
 
 
@@ -460,7 +473,7 @@ def _view_matches(data: dict, target_name: str, target_id: int | None) -> tuple[
             line = f"<t:{ts}:R> {emoji} **{mode}** {everyone}{delta_str}{leaver_str} · {label}"
         lines.append(line)
 
-    footer = f"{len(matches)} matches • {wins}W/{losses}L"
+    footer = ""
     return "aba match logs", _chunk_pages(lines, _LINES_PER_PAGE), footer
 
 
@@ -477,9 +490,6 @@ def _view_characters(data: dict) -> tuple[str, list[str], str]:
     fav_map = favorites if isinstance(favorites, dict) else {}
     unlocked_map = unlocked if isinstance(unlocked, dict) else {}
     total_skins = sum(len(v) for v in unlocked_map.values() if isinstance(v, dict))
-
-    def _plays(s: dict) -> int:
-        return int(sum(_num(s.get(k)) for k in ("Plays", "Plays1", "Plays2", "Plays3")))
 
     rows = []
     tot_kills = tot_deaths = tot_wins = tot_losses = tot_time = 0
@@ -505,27 +515,31 @@ def _view_characters(data: dict) -> tuple[str, list[str], str]:
         losses2 = int(_num(s.get("Lose2")))
         if wins2 or losses2:
             parts.append(f"2v2 {wins2}W/{losses2}L")
+        wins3 = int(_num(s.get("Wins3")))
+        losses3 = int(_num(s.get("Lose3")))
+        if wins3 or losses3:
+            parts.append(f"3v3 {wins3}W/{losses3}L")
         if time_s:
-            parts.append(_fmt_duration(time_s))
+            parts.append(f"{time_s} TIME")
         skin = fav_map.get(char)
         if skin:
             parts.append(f"skin {skin}")
 
-        rows.append((_plays(s), f"**{char}** · " + " · ".join(parts)))
+        rows.append((time_s, char.lower(), f"**{char}** · " + " · ".join(parts)))
 
     if not rows:
         return "aba characters", ["no character stats recorded."], ""
 
-    rows.sort(key=lambda row: row[0], reverse=True)
+    rows.sort(key=lambda row: (-row[0], row[1]))
 
     header = (
         f"**{len(rows)} characters played** · {total_skins} skins unlocked\n"
         f"total: {tot_wins:,}W/{tot_losses:,}L · {tot_kills:,}K/{tot_deaths:,}D"
-        f" · {_fmt_duration(tot_time)} played"
+        f" · {tot_time} TIME"
     )
-    lines = [header, ""] + [row[1] for row in rows]
+    lines = [header, ""] + [row[2] for row in rows]
 
-    footer = f"{len(rows)} characters • sorted by plays"
+    footer = ""
     return "aba characters", _chunk_pages(lines, 12), footer
 
 
@@ -566,7 +580,7 @@ def _view_elo(data: dict) -> tuple[str, list[str], str]:
     if not found:
         return "aba elo", ["no elo history recorded."], ""
 
-    footer = f"{sum(len(v) for v in elo.values() if isinstance(v, dict))} opponents"
+    footer = ""
     return "aba elo", _chunk_pages(lines, 25), footer
 
 
@@ -660,13 +674,44 @@ def _view_skins(data: dict) -> tuple[str, list[str], str]:
         lines.extend(block)
         lines.append("")
 
-    footer = f"{tot_owned:,}/{tot_total:,} owned • alphabetical"
+    footer = ""
     return "aba skins", _chunk_pages(lines, 50), footer
 
 
 # ── other ─────────────────────────────────────────────────────────────────────
 
 # keys rendered by dedicated sections — everything else lands in type:other
+# also the sections /aba-export can pull out of the raw payload
+_EXPORT_KEYS = {
+    "general": (
+        "Level", "Prestige", "Gold", "EXP", "Char",
+        "DaysPlayed", "Candy", "DailyLog", "Emotes",
+        "AfkWorldTime", "GlobalAFKTimer", "DailyBonus",
+    ),
+    "transactions": ("Transactions",),
+    "purchases": ("Purchases",),
+    "match_logs": ("MatchHistory_Ranked", "MatchHistory_Casual"),
+    "characters": ("CharStats",),
+    "skins": ("Unlocked",),
+    "elo": ("EloHistory",),
+    "quests": ("Riddle", "DailyQuest"),
+}
+_OTHER_EXPORT_KEYS = frozenset({"TM_Team", "TM_Kills", "SkinPity", "Riddle"})
+
+_EXPORT_SECTIONS = [
+    discord.OptionChoice("all", "all"),
+    discord.OptionChoice("character stats", "characters"),
+    discord.OptionChoice("general", "general"),
+    discord.OptionChoice("transactions", "transactions"),
+    discord.OptionChoice("purchases", "purchases"),
+    discord.OptionChoice("match logs", "match_logs"),
+    discord.OptionChoice("skins", "skins"),
+    discord.OptionChoice("elo", "elo"),
+    discord.OptionChoice("quests", "quests"),
+    discord.OptionChoice("other", "other"),
+]
+_EXPORT_LABELS = {choice.value: choice.name for choice in _EXPORT_SECTIONS}
+
 _CLAIMED_KEYS = frozenset({
     # rendered explicitly in type:other
     "TM_Team", "TM_Kills", "SkinPity", "Riddle",
@@ -745,7 +790,7 @@ def _view_other(data: dict, roblox: dict | None) -> tuple[str, list[str], str]:
     if not lines:
         return "aba other", ["nothing to show."], ""
 
-    footer = f"{len(keys)} settings • everything not shown elsewhere"
+    footer = ""
     return "aba other", _chunk_pages(lines, 20), footer
 
 
@@ -863,8 +908,8 @@ class AbaView(discord.ui.View):
     def build_embed(self) -> discord.Embed:
         if self.lookup_type == "general":
             return _embed_general(self.data, self.roblox, self.target_name,
-                                  self.avatar, footer_note=self.note)
-        footer = f"page {self.index + 1}/{len(self.pages)}"
+                                  self.avatar)
+        footer = f"page {self.index + 1}/{len(self.pages)}" if len(self.pages) > 1 else ""
         return build_embed(
             title=self.title,
             description=self.pages[self.index],
@@ -963,8 +1008,334 @@ class AbaView(discord.ui.View):
 
 # ──────────────────────────────────────────────────────────────────────────────
 
+def _decode_tree(value: Any) -> Any:
+    """Turn the game's json-string subtables into real objects, recursively."""
+    value = _maybe_json(value)
+    if isinstance(value, dict):
+        return {str(key): _decode_tree(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_decode_tree(item) for item in value]
+    return value
+
+
+def _export_section(data: dict, section: str) -> Any | None:
+    """Pull one section out of a lookup payload. None when that section is empty."""
+    decoded = _decode_tree(data)
+    if not isinstance(decoded, dict) or not decoded:
+        return None
+    if section == "all":
+        return decoded
+    if section == "other":
+        picked = {
+            key: decoded[key]
+            for key in decoded
+            if key not in _CLAIMED_KEYS or key in _OTHER_EXPORT_KEYS
+        }
+        return picked or None
+
+    present = {}
+    for key in _EXPORT_KEYS[section]:
+        if key not in decoded:
+            continue
+        value = decoded[key]
+        if value in (None, "", {}, []):
+            continue
+        present[key] = value
+    if not present:
+        return None
+    if len(_EXPORT_KEYS[section]) == 1:
+        return present[_EXPORT_KEYS[section][0]]
+    return present
+
+
+def _safe_filename(name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._")
+    return (cleaned or "player")[:40]
+
+
+def _fmt_size(nbytes: int) -> str:
+    if nbytes < 1024:
+        return f"{nbytes} B"
+    return f"{nbytes / 1024:.1f} KB"
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+#  /ask — fetch one field out of the raw payload
+# ──────────────────────────────────────────────────────────────────────────────
+
+# friendly names → real payload keys. applied per path segment, and only when
+# the segment doesn't already match a key exactly.
+_ASK_ALIASES = {
+    "lvl": "Level",
+    "level": "Level",
+    "prestige": "Prestige",
+    "gold": "Gold",
+    "money": "Gold",
+    "exp": "EXP",
+    "xp": "EXP",
+    "char": "Char",
+    "character": "Char",
+    "candy": "Candy",
+    "days": "DaysPlayed",
+    "daysplayed": "DaysPlayed",
+    "afk": "AfkWorldTime",
+    "afktime": "AfkWorldTime",
+    "globalafk": "GlobalAFKTimer",
+    "globalafktime": "GlobalAFKTimer",
+    "dailybonus": "DailyBonus",
+    "charstats": "CharStats",
+    "characters": "CharStats",
+    "skins": "Unlocked",
+    "unlocked": "Unlocked",
+    "elo": "EloHistory",
+    "transactions": "Transactions",
+    "purchases": "Purchases",
+    "quests": "DailyQuest",
+    "dailyquest": "DailyQuest",
+    "riddle": "Riddle",
+    "ranked": "MatchHistory_Ranked",
+    "casual": "MatchHistory_Casual",
+}
+
+
+def _norm_key(text: Any) -> str:
+    return re.sub(r"[\s_-]+", "", str(text)).lower()
+
+
+def _find_key(mapping: dict, name: str) -> str | None:
+    target = _norm_key(name)
+    for key in mapping:
+        if _norm_key(key) == target:
+            return key
+    return None
+
+
+def _resolve_ask(data: dict, query: str) -> tuple[str, Any] | None:
+    """Resolve ``level`` or ``CharStats.Deku.Time`` against the payload."""
+    query = query.strip()
+    if not query:
+        return None
+
+    node: Any = data
+    path: list[str] = []
+    for part in query.split("."):
+        part = part.strip()
+        if not part or not isinstance(node, dict):
+            return None
+        key = _find_key(node, part)
+        if key is None:
+            alias = _ASK_ALIASES.get(_norm_key(part))
+            if alias:
+                key = _find_key(node, alias)
+        if key is None:
+            return None
+        node = _maybe_json(node[key])
+        path.append(key)
+    return ".".join(path), node
+
+
+def _ask_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "null"
+    if isinstance(value, (dict, list)):
+        text = json.dumps(value, indent=2, ensure_ascii=False, default=str)
+        if len(text) > 3900:
+            text = text[:3900] + "\n... (truncated)"
+        return f"```json\n{text}\n```"
+    text = str(value)
+    if not text.strip():
+        return "empty"
+    if len(text) > 3900:
+        return f"```\n{text[:3900]}\n... (truncated)\n```"
+    if "\n" in text or "`" in text:
+        return f"```\n{text}\n```"
+    return text
+
+
+_VERITY_SYSTEM = (
+    "You are Verity, the cheerful helper entity from the Verity Minecraft mod. "
+    "Reply with exactly ONE short, playful sentence, with no quotes or markdown. "
+    'Always start the sentence with either "Oui oui oui," or "Oh moo moo moo,". '
+    "Always name the player and state the exact value, using the field label provided. "
+    "Never add commas to numbers. "
+    'Example: "Oui oui oui, Player\'s level is 442!"'
+)
+
+_GENAI_CLIENT: Any = None
+
+
+def _get_genai_client() -> Any:
+    global _GENAI_CLIENT
+    if _GENAI_CLIENT is None:
+        from google import genai
+
+        logging.getLogger("google_genai").setLevel(logging.ERROR)
+        logging.getLogger("google_genai._api_client").setLevel(logging.ERROR)
+        _GENAI_CLIENT = genai.Client(api_key=config.GEMINI_API_KEY)
+    return _GENAI_CLIENT
+
+
+def _ask_label(path: str) -> str:
+    labels = {
+        "CharStats": "character stats",
+        "Unlocked": "skins",
+        "EloHistory": "elo history",
+        "MatchHistory_Ranked": "ranked match history",
+        "MatchHistory_Casual": "casual match history",
+        "AfkWorldTime": "afk time",
+        "GlobalAFKTimer": "global afk time",
+        "DaysPlayed": "days played",
+        "DailyQuest": "daily quests",
+        "DailyBonus": "daily bonus",
+    }
+    parts = path.split(".")
+    if len(parts) == 3 and parts[0] == "CharStats":
+        return f"{parts[2].replace('_', ' ').lower()} with {parts[1]}"
+    if len(parts) > 1:
+        return parts[-1].replace("_", " ").lower()
+    return labels.get(path, path.replace("_", " ").lower())
+
+
+async def _verity_line(player: str, path: str, value: Any) -> str | None:
+    """Phrase a scalar /ask answer in Verity's voice. None means fall back."""
+    if not config.GEMINI_API_KEY:
+        return None
+
+    prompt = f"Player: {player}\nField label: {_ask_label(path)}\nValue: {value}"
+    try:
+        client = _get_genai_client()
+        response = await asyncio.wait_for(
+            client.aio.models.generate_content(
+                model=config.GEMINI_MODEL,
+                contents=prompt,
+                config={
+                    "system_instruction": _VERITY_SYSTEM,
+                    "max_output_tokens": 80,
+                    "temperature": 1.0,
+                },
+            ),
+            timeout=10,
+        )
+    except Exception as exc:
+        logger.warning("verity line failed: %s: %s", type(exc).__name__, exc)
+        return None
+
+    try:
+        raw = (response.text or "").strip()
+    except Exception:
+        return None
+    text = raw.splitlines()[0].strip() if raw else ""
+    if not text:
+        return None
+    for wrapper in ('"', "'"):
+        if len(text) > 1 and text.startswith(wrapper) and text.endswith(wrapper):
+            text = text[1:-1].strip()
+    if not text or len(text) > 400:
+        return None
+    if _norm_key(player) not in _norm_key(text):
+        return None
+    # keep the model honest about numeric answers
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        needle = str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+        if needle not in text.replace(",", ""):
+            return None
+    return text
+
+
+async def _fetch_player_data(user: str) -> tuple[dict | None, str, int | None, dict, str] | discord.Embed:
+    """Look up a player, reusing the in-memory cache when it is still fresh.
+
+    Returns ``(roblox, name, id, data, note)`` or an error embed to send back.
+    """
+    gateway = get_gateway()
+    roblox = await _resolve_roblox_user(user)
+    target_name = roblox["name"] if roblox else user
+    target_id = roblox["id"] if roblox else (int(user) if user.isdigit() else None)
+
+    cache_key = str(target_id) if target_id is not None else user.strip().lower()
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        age, data = cached
+        return roblox, target_name, target_id, data, f"cached {_fmt_age(age)}"
+
+    if not gateway.connected:
+        return build_embed(
+            title="gateway offline",
+            description=(
+                "no roblox client is connected.\n"
+                "run `utils/aba-lookup.luau` in your roblox client first."
+            ),
+            color=config.COLOR_ERROR,
+        )
+
+    _LOOKUP_CACHE.clear()
+    try:
+        resp = await gateway.request(target_name, timeout=_LOOKUP_TIMEOUT)
+    except GatewayOffline:
+        return build_embed(
+            title="gateway offline",
+            description="the roblox client disconnected mid-lookup. try again.",
+            color=config.COLOR_ERROR,
+        )
+    except Exception as exc:
+        logger.error("aba lookup failed for %s: %s", user, exc)
+        return build_embed(
+            title="lookup failed",
+            description=f"`{exc}`",
+            color=config.COLOR_ERROR,
+        )
+
+    status = resp.get("status")
+    if status == "timeout":
+        if resp.get("error"):
+            description = "the roblox client didn't respond in time. it might have disconnected mid-lookup."
+        else:
+            description = "the in-game lookup timed out. the player might not exist."
+        return build_embed(
+            title="lookup timed out",
+            description=description,
+            color=config.COLOR_WARNING,
+        )
+
+    if status != "ok":
+        error = str(resp.get("error") or "unknown error")
+        return build_embed(
+            title="lookup failed",
+            description=f"the roblox client reported an error:\n`{error}`",
+            color=config.COLOR_ERROR,
+        )
+
+    data = resp.get("data")
+    if not isinstance(data, dict) or not data:
+        return build_embed(
+            title="lookup failed",
+            description="the client returned no data.",
+            color=config.COLOR_ERROR,
+        )
+
+    encoded = json.dumps(data, default=str)
+    if len(encoded) < 400:
+        logger.info(
+            "aba lookup for %s returned a small payload (%d bytes): %s",
+            user, len(encoded), encoded,
+        )
+
+    if _is_blank_lookup(data):
+        logger.warning("aba lookup for %s returned a blank payload", user)
+        return build_embed(
+            title="failed to fetch",
+            description="data error",
+            color=config.COLOR_ERROR,
+        )
+
+    _cache_put(cache_key, data)
+    return roblox, target_name, target_id, data, ""
+
+
 class Aba(commands.Cog):
-    """aba lookup commands."""
+    """aba lookup and export commands."""
 
     def __init__(self, bot: discord.Bot) -> None:
         self.bot = bot
@@ -979,7 +1350,7 @@ class Aba(commands.Cog):
     # ── /aba-lookup ──────────────────────────────────────────────────────────
     @discord.slash_command(
         name="aba-lookup",
-        description="look up an aba player's data through the roblox client gateway.",
+        description=NO_DESCRIPTION,
         dm_permission=True,
         contexts=_DM_CONTEXTS,
         integration_types=_INSTALLS,
@@ -1010,89 +1381,12 @@ class Aba(commands.Cog):
                          type: str = "general", buttons: bool = False) -> None:
         await ctx.defer()
 
-        gateway = get_gateway()
-
-        # best-effort roblox lookup for avatar / profile / name
-        roblox = await _resolve_roblox_user(user)
-        target_name = roblox["name"] if roblox else user
-        target_id = roblox["id"] if roblox else (int(user) if user.isdigit() else None)
+        result = await _fetch_player_data(user)
+        if isinstance(result, discord.Embed):
+            await ctx.followup.send(embed=result)
+            return
+        roblox, target_name, target_id, data, note = result
         avatar = await _fetch_avatar(target_id)
-
-        # reuse a recent lookup for the same player instead of re-asking the client
-        cache_key = str(target_id) if target_id is not None else user.strip().lower()
-        cached = _cache_get(cache_key)
-        if cached is not None:
-            age, data = cached
-            note = f"cached {_fmt_age(age)}"
-        else:
-            if not gateway.connected:
-                await ctx.followup.send(embed=build_embed(
-                    title="gateway offline",
-                    description=(
-                        "no roblox client is connected.\n"
-                        "run `utils/aba-lookup.luau` in your roblox client first."
-                    ),
-                    color=config.COLOR_ERROR,
-                ))
-                return
-
-            # a new search invalidates the previous cached lookup
-            _LOOKUP_CACHE.clear()
-            try:
-                # send the canonical username, not the raw input: the in-game
-                # lookup matches on name/user id and is case-sensitive
-                resp = await gateway.request(target_name, timeout=_LOOKUP_TIMEOUT)
-            except GatewayOffline:
-                await ctx.followup.send(embed=build_embed(
-                    title="gateway offline",
-                    description="the roblox client disconnected mid-lookup. try again.",
-                    color=config.COLOR_ERROR,
-                ))
-                return
-            except Exception as exc:
-                logger.error("aba lookup failed for %s: %s", user, exc)
-                await ctx.followup.send(embed=build_embed(
-                    title="lookup failed",
-                    description=f"`{exc}`",
-                    color=config.COLOR_ERROR,
-                ))
-                return
-
-            status = resp.get("status")
-            if status == "timeout":
-                if resp.get("error"):
-                    # gateway-side wait timeout — client never answered
-                    description = "the roblox client didn't respond in time. it might have disconnected mid-lookup."
-                else:
-                    # the luau script's own in-game timeout
-                    description = "the in-game lookup timed out. the player might not exist."
-                await ctx.followup.send(embed=build_embed(
-                    title="lookup timed out",
-                    description=description,
-                    color=config.COLOR_WARNING,
-                ))
-                return
-
-            if status != "ok":
-                error = str(resp.get("error") or "unknown error")
-                await ctx.followup.send(embed=build_embed(
-                    title="lookup failed",
-                    description=f"the roblox client reported an error:\n`{error}`",
-                    color=config.COLOR_ERROR,
-                ))
-                return
-
-            data = resp.get("data")
-            if not isinstance(data, dict) or not data:
-                await ctx.followup.send(embed=build_embed(
-                    title="lookup failed",
-                    description="the client returned no data.",
-                    color=config.COLOR_ERROR,
-                ))
-                return
-
-            _cache_put(cache_key, data)
-            note = ""
 
         view = AbaView(
             lookup_type=type,
@@ -1107,6 +1401,137 @@ class Aba(commands.Cog):
         )
         # an empty view would serialize to no components; omit it entirely
         await ctx.followup.send(embed=view.build_embed(), view=view if view.children else None)
+
+    # ── /aba-export ──────────────────────────────────────────────────────────
+    @discord.slash_command(
+        name="aba-export",
+        description=NO_DESCRIPTION,
+        dm_permission=True,
+        contexts=_DM_CONTEXTS,
+        integration_types=_INSTALLS,
+    )
+    @discord.option(
+        "user",
+        str,
+        description="roblox username or user id.",
+        required=True,
+    )
+    @discord.option(
+        "section",
+        str,
+        description="what to export. defaults to all raw data.",
+        required=False,
+        default="all",
+        choices=_EXPORT_SECTIONS,
+    )
+    @commands.cooldown(1, config.COOLDOWN_API, commands.BucketType.user)
+    async def aba_export(self, ctx: discord.ApplicationContext, user: str,
+                         section: str = "all") -> None:
+        await ctx.defer()
+
+        result = await _fetch_player_data(user)
+        if isinstance(result, discord.Embed):
+            await ctx.followup.send(embed=result)
+            return
+        _roblox, target_name, _target_id, data, note = result
+
+        payload = _export_section(data, section)
+        label = _EXPORT_LABELS.get(section, section)
+        if payload is None:
+            await ctx.followup.send(embed=build_embed(
+                title="nothing to export",
+                description=f"no {label} recorded for **{target_name}**.",
+                color=config.COLOR_WARNING,
+            ))
+            return
+
+        raw = json.dumps(payload, indent=2, ensure_ascii=False, default=str)
+        encoded = raw.encode("utf-8")
+        filename = f"{_safe_filename(target_name)}-{section}.json"
+        file = discord.File(io.BytesIO(encoded), filename=filename)
+
+        if isinstance(payload, dict):
+            count = f"{len(payload):,} entries · "
+        elif isinstance(payload, list):
+            count = f"{len(payload):,} items · "
+        else:
+            count = ""
+        await ctx.followup.send(
+            embed=build_embed(
+                title=f"exported — {target_name}",
+                description=f"{label} · {count}{_fmt_size(len(encoded))}",
+                color=config.COLOR_INFO,
+            ),
+            file=file,
+        )
+
+    # ── /ask ─────────────────────────────────────────────────────────────────
+    @discord.slash_command(
+        name="ask",
+        description=NO_DESCRIPTION,
+        dm_permission=True,
+        contexts=_DM_CONTEXTS,
+        integration_types=_INSTALLS,
+    )
+    @discord.option(
+        "user",
+        str,
+        description="roblox username or user id.",
+        required=True,
+    )
+    @discord.option(
+        "data",
+        str,
+        description="field to fetch.",
+        required=True,
+    )
+    @commands.cooldown(1, config.COOLDOWN_API, commands.BucketType.user)
+    async def ask(self, ctx: discord.ApplicationContext, user: str, data: str) -> None:
+        await ctx.defer()
+
+        result = await _fetch_player_data(user)
+        if isinstance(result, discord.Embed):
+            await ctx.followup.send(embed=result)
+            return
+        _roblox, target_name, _target_id, payload, _note = result
+
+        found = _resolve_ask(payload, data)
+        if found is None:
+            parts = [part for part in data.split(".") if part.strip()]
+            target = _norm_key(parts[-1] if parts else data)
+            near = [key for key in payload if target and target in _norm_key(key)]
+            keys = (near or list(payload))[:10]
+            hint = ", ".join(f"`{key}`" for key in keys)
+            await ctx.followup.send(embed=build_embed(
+                title="not found",
+                description=(
+                    f"no field matches `{data}` for **{target_name}**."
+                    + (f"\ntry {hint}" if hint else "")
+                ),
+                color=config.COLOR_WARNING,
+            ))
+            return
+
+        path, value = found
+        rendered = _ask_value(value)
+
+        description = None
+        if not isinstance(value, (dict, list)):
+            line = await _verity_line(target_name, path, value)
+            if line:
+                description = f"{line}\n{rendered}" if "\n" in rendered else line
+
+        if description is None:
+            if "\n" in rendered:
+                description = f"{target_name}'s {path}:\n{rendered}"
+            else:
+                description = f"{target_name}'s {path}: {rendered}"
+
+        await ctx.followup.send(embed=build_embed(
+            title="Verity:",
+            description=description,
+            color=config.COLOR_INFO,
+        ))
 
     # start the gateway once the bot is ready (idempotent, survives reloads
     # via the module-level singleton in utils.aba_gateway)

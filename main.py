@@ -4,6 +4,9 @@ main.py — entry point for the standalone ABA lookup bot.
 Commands
 ────────
 /aba-lookup   — look up a player's ABA data through the Roblox gateway
+/aba-export   — download a player's raw ABA data as json
+/ask          — fetch one specific field from a player's data
+/scan         — toggle a username on the lobby watch list
 /rank         — add/remove an admin (owner only)
 /whitelist    — toggle the whitelist requirement (owner only)
 /get-ranks    — show owners, admins and the whitelist state
@@ -67,6 +70,7 @@ bot.add_check(global_check)
 # ──────────────────────────────────────────────
 COGS = [
     "cogs.aba",
+    "cogs.scan",
     "cogs.ranks",
 ]
 
@@ -129,7 +133,7 @@ async def on_application_command_error(
             "Unhandled error in command '%s': %s",
             getattr(ctx.command, "name", "unknown"),
             error,
-            exc_info=(type(error), error, error.__traceback__),
+            exc_info=True,
         )
         embed = build_embed(
             title="something went wrong",

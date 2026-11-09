@@ -21,6 +21,12 @@ import config
 #  Embed factory
 # ──────────────────────────────────────────────
 
+# Discord rejects slash commands with an empty description and also rejects
+# every invisible/blank character (zero-width, braille blank, filler, ...).
+# A slash command must have visible text, so this is the smallest placeholder.
+NO_DESCRIPTION = "."
+
+
 def build_embed(
     title: str = "",
     description: str = "",
