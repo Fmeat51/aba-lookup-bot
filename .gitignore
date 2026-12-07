@@ -1,9 +1,15 @@
 # secrets
 .env
+.env.*
+!.env.example
 
 # runtime data
 data/
-bot.log
+*.log
+
+# local scratch
+*.bundle
+abalookup/
 
 # python
 __pycache__/

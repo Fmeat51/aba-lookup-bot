@@ -43,6 +43,18 @@ WebSocket bridge running inside a Roblox client — plus an owner-managed
    python main.py
    ```
 
+## Releasing / security
+
+`.env`, `data/`, and logs are gitignored and must never be committed. To build
+a clean archive containing only tracked files:
+
+```powershell
+git archive --format=zip --output=aba-lookup-bot.zip HEAD
+```
+
+Rotate `DISCORD_TOKEN` and `GEMINI_API_KEY` if they were ever shared outside
+`.env`.
+
 ## Commands
 
 | Command | Who | Description |
